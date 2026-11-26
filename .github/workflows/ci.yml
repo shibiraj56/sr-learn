@@ -1,0 +1,98 @@
+name: SR Learn CI/CD
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+  workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: Target environment for manual deployment
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+
+jobs:
+  validate:
+    name: Lint, Format, Typecheck, Build & Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: srlearn
+          POSTGRES_PASSWORD: srlearn_ci_password
+          POSTGRES_DB: srlearn_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client & Apply Migrations
+        env:
+          DATABASE_URL: postgresql://srlearn:srlearn_ci_password@localhost:5432/srlearn_ci
+        run: |
+          pnpm db:generate
+          pnpm --filter @sr-learn/api db:migrate:deploy
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format Check
+        run: pnpm format:check
+
+      - name: Build Shared & Typecheck
+        run: |
+          pnpm --filter @sr-learn/shared build
+          pnpm typecheck
+
+      - name: Build All Workspaces
+        run: pnpm build
+
+      - name: Run Automated Tests
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://srlearn:srlearn_ci_password@localhost:5432/srlearn_ci
+          JWT_SECRET: ci-test-secret-key-with-at-least-32-characters
+          CORS_ORIGINS: http://localhost:5173
+        run: pnpm test
+
+  deploy-staging:
+    name: Deploy to Staging (Manual Approval)
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - run: echo "Staging deployment gated on environment approval and configured secrets."
+
+  deploy-production:
+    name: Deploy to Production (Manual Approval)
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Production deployment gated on environment approval and configured secrets."

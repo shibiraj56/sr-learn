@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sr-learn-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: srlearn
+      POSTGRES_PASSWORD: srlearn_dev_password
+      POSTGRES_DB: srlearn_db
+    ports:
+      - '5434:5432'
+    volumes:
+      - sr_learn_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U srlearn -d srlearn_db']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  sr_learn_pgdata:

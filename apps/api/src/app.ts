@@ -1,0 +1,113 @@
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import { env } from './config/env.js';
+import { prisma } from './config/prisma.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { analyticsRouter } from './modules/analytics/analytics.routes.js';
+import { authRouter } from './modules/auth/auth.routes.js';
+import { assignmentsRouter } from './modules/assignments/assignments.routes.js';
+import { batchesRouter } from './modules/batches/batches.routes.js';
+import {
+  certificatesRouter,
+  certificateTemplatesRouter,
+  publicCertificatesRouter,
+} from './modules/certificates/certificates.routes.js';
+import { completionsRouter, requirementsRouter } from './modules/completions/completions.routes.js';
+import { coursesRouter, lessonsRouter, modulesRouter } from './modules/courses/courses.routes.js';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
+import { learningRouter } from './modules/learning/learning.routes.js';
+import { projectsRouter } from './modules/projects/projects.routes.js';
+import { quizzesRouter } from './modules/quizzes/quizzes.routes.js';
+import { reportsRouter } from './modules/reports/reports.routes.js';
+import { studentsRouter } from './modules/students/students.routes.js';
+import { tasksRouter } from './modules/tasks/tasks.routes.js';
+import { tracksRouter } from './modules/tracks/tracks.routes.js';
+
+export function createApp() {
+  const app = express();
+
+  if (env.isProduction) {
+    app.set('trust proxy', 1);
+  }
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://www.youtube.com', 'https://s.ytimg.com'],
+          frameSrc: [
+            "'self'",
+            'https://www.youtube.com',
+            'https://www.youtube-nocookie.com',
+            'https://drive.google.com',
+          ],
+          imgSrc: ["'self'", 'data:', 'https://i.ytimg.com', 'https://s.ytimg.com'],
+          connectSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com'],
+        },
+      },
+    }),
+  );
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || env.corsOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error('Origin not allowed by CORS'));
+      },
+      credentials: true,
+    }),
+  );
+
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.status(200).json({
+        status: 'ok',
+        service: 'sr-learn-api',
+        database: 'connected',
+        timestamp: new Date().toISOString(),
+      });
+    } catch {
+      res.status(503).json({
+        status: 'degraded',
+        service: 'sr-learn-api',
+        database: 'disconnected',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
+  app.use('/api/auth', authRouter);
+  app.use('/api/students', studentsRouter);
+  app.use('/api/tracks', tracksRouter);
+  app.use('/api/assignments', assignmentsRouter);
+  app.use('/api/batches', batchesRouter);
+  app.use('/api/courses', coursesRouter);
+  app.use('/api/modules', modulesRouter);
+  app.use('/api/lessons', lessonsRouter);
+  app.use('/api/quizzes', quizzesRouter);
+  app.use('/api/tasks', tasksRouter);
+  app.use('/api/projects', projectsRouter);
+  app.use('/api/completions', completionsRouter);
+  app.use('/api/completion-requirements', requirementsRouter);
+  app.use('/api/certificate-templates', certificateTemplatesRouter);
+  app.use('/api/certificates', certificatesRouter);
+  app.use('/api/public/certificates', publicCertificatesRouter);
+  app.use('/api/learning', learningRouter);
+  app.use('/api/analytics', analyticsRouter);
+  app.use('/api/reports', reportsRouter);
+  app.use('/api/dashboard', dashboardRouter);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
