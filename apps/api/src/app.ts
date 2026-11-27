@@ -52,20 +52,22 @@ export function createApp() {
       },
     }),
   );
-  app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin || env.corsOrigins.includes(origin)) {
-          callback(null, true);
-          return;
-        }
-        callback(new AppError(403, 'Origin not allowed by CORS', 'CORS_ORIGIN_DENIED'));
-      },
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
-    }),
-  );
+  const corsOptions: cors.CorsOptions = {
+    origin(origin, callback) {
+      if (!origin || env.corsOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new AppError(403, 'Origin not allowed by CORS', 'CORS_ORIGIN_DENIED'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
+    optionsSuccessStatus: 204,
+  };
+
+  app.use(cors(corsOptions));
+  app.options('*', cors(corsOptions));
 
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());

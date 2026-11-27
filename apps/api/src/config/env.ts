@@ -24,7 +24,8 @@ export const envSchema = z
     COOKIE_NAME: z.string().min(1).default('sr_learn_token'),
     COOKIE_DOMAIN: z.string().trim().min(1).optional(),
     COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
-    CORS_ORIGINS: z.string().default('http://localhost:5173'),
+    CORS_ORIGINS: optionalTrimmed,
+    CORS_ORIGIN: optionalTrimmed,
     STORAGE_PROVIDER: z.enum(['local', 'r2']).default('local'),
     R2_ACCOUNT_ID: z.string().optional(),
     R2_ACCESS_KEY_ID: z.string().optional(),
@@ -38,7 +39,25 @@ export const envSchema = z
     UPSTASH_REDIS_REST_KV_REST_API_TOKEN: optionalTrimmed,
   })
   .superRefine((data, ctx) => {
-    const origins = data.CORS_ORIGINS.split(',')
+    if (data.CORS_ORIGIN !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CORS_ORIGIN'],
+        message: 'CORS_ORIGIN is not supported; configure CORS_ORIGINS (plural, comma-separated)',
+      });
+    }
+
+    if (data.NODE_ENV === 'production' && !data.CORS_ORIGINS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CORS_ORIGINS'],
+        message: 'CORS_ORIGINS is required in production (e.g. https://learn.srcodelab.space)',
+      });
+    }
+
+    const rawOrigins = data.CORS_ORIGINS ?? 'http://localhost:5173';
+    const origins = rawOrigins
+      .split(',')
       .map((o) => o.trim())
       .filter(Boolean);
 
@@ -56,6 +75,26 @@ export const envSchema = z
         path: ['CORS_ORIGINS'],
         message: 'Wildcard "*" is not allowed in CORS_ORIGINS when credentials are enabled',
       });
+    }
+
+    for (const origin of origins) {
+      if (origin === '*') continue;
+      try {
+        const parsedOrigin = new URL(origin);
+        if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['CORS_ORIGINS'],
+            message: `Invalid CORS origin protocol: ${origin}`,
+          });
+        }
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['CORS_ORIGINS'],
+          message: `Invalid CORS origin URL: ${origin}`,
+        });
+      }
     }
 
     if (data.STORAGE_PROVIDER === 'r2') {
@@ -159,11 +198,14 @@ const upstashRedis = resolveUpstashRedisConfig(parsed.data);
 
 export const env = {
   ...parsed.data,
+  CORS_ORIGINS: parsed.data.CORS_ORIGINS ?? 'http://localhost:5173',
   isProduction: parsed.data.NODE_ENV === 'production',
   isTest: parsed.data.NODE_ENV === 'test',
   upstashRedisRestUrl: upstashRedis.url,
   upstashRedisRestToken: upstashRedis.token,
-  corsOrigins: parsed.data.CORS_ORIGINS.split(',')
+  corsOrigins: (parsed.data.CORS_ORIGINS ?? 'http://localhost:5173')
+    .split(',')
     .map((origin) => origin.trim())
-    .filter(Boolean),
+    .filter(Boolean)
+    .map((origin) => new URL(origin).origin),
 };

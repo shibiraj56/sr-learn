@@ -41,6 +41,57 @@ describe('SR Learn Phase 3 — Production Security & Serverless Optimisation', (
     expect(deniedRes.body.code).toBe('CORS_ORIGIN_DENIED');
   });
 
+  it('handles OPTIONS preflight and credentialed POST /api/auth/login CORS headers', async () => {
+    const allowedOrigin = 'https://learn.srcodelab.space';
+    const prevCors = [...env.corsOrigins];
+    env.corsOrigins.push(allowedOrigin);
+
+    try {
+      const app = createApp();
+
+      // 1. OPTIONS /api/auth/login from allowed production origin
+      const preflightRes = await request(app)
+        .options('/api/auth/login')
+        .set('Origin', allowedOrigin)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'Content-Type');
+
+      expect(preflightRes.status).toBe(204);
+      expect(preflightRes.headers['access-control-allow-origin']).toBe(allowedOrigin);
+      expect(preflightRes.headers['access-control-allow-credentials']).toBe('true');
+      expect(preflightRes.headers['access-control-allow-methods']).toContain('POST');
+      expect(preflightRes.headers['access-control-allow-headers']).toContain('Content-Type');
+
+      // 2. Credentialed POST /api/auth/login from allowed production origin reaches auth route
+      const loginCorsRes = await request(app)
+        .post('/api/auth/login')
+        .set('Origin', allowedOrigin)
+        .send({ email: 'nonexistent@srcodelab.space', password: 'WrongPassword123!' });
+
+      expect(loginCorsRes.status).toBe(401);
+      expect(loginCorsRes.headers['access-control-allow-origin']).toBe(allowedOrigin);
+      expect(loginCorsRes.headers['access-control-allow-credentials']).toBe('true');
+
+      // 3. Unapproved origin is rejected on both OPTIONS preflight and POST /api/auth/login
+      const badPreflight = await request(app)
+        .options('/api/auth/login')
+        .set('Origin', 'https://untrusted.example.com')
+        .set('Access-Control-Request-Method', 'POST');
+      expect(badPreflight.status).toBe(403);
+      expect(badPreflight.body.code).toBe('CORS_ORIGIN_DENIED');
+
+      const badPost = await request(app)
+        .post('/api/auth/login')
+        .set('Origin', 'https://untrusted.example.com')
+        .send({ email: 'info@srcodelab.space', password: 'Sr@123' });
+      expect(badPost.status).toBe(403);
+      expect(badPost.body.code).toBe('CORS_ORIGIN_DENIED');
+    } finally {
+      env.corsOrigins.length = 0;
+      env.corsOrigins.push(...prevCors);
+    }
+  });
+
   it('blocks state-changing requests from untrusted Origin or Referer headers (CSRF protection)', async () => {
     const app = createApp();
 
@@ -146,6 +197,27 @@ describe('SR Learn Phase 3 — Production Security & Serverless Optimisation', (
       CORS_ORIGINS: '*',
     });
     expect(wildcardResult.success).toBe(false);
+
+    const singularCorsVar = envSchema.safeParse({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
+      DIRECT_URL: 'postgresql://user:pass@direct.example.com:5432/db?sslmode=require',
+      JWT_SECRET: 'a-very-long-secret-key-at-least-32-chars',
+      CORS_ORIGIN: 'https://learn.srcodelab.space',
+      UPSTASH_REDIS_REST_URL: 'https://example.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: 'token123',
+    });
+    expect(singularCorsVar.success).toBe(false);
+
+    const missingCorsInProd = envSchema.safeParse({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
+      DIRECT_URL: 'postgresql://user:pass@direct.example.com:5432/db?sslmode=require',
+      JWT_SECRET: 'a-very-long-secret-key-at-least-32-chars',
+      UPSTASH_REDIS_REST_URL: 'https://example.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: 'token123',
+    });
+    expect(missingCorsInProd.success).toBe(false);
 
     const missingProdVars = envSchema.safeParse({
       NODE_ENV: 'production',
