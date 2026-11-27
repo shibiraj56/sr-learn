@@ -24,16 +24,23 @@ let customRedisClient: Redis | null | undefined;
 let customLimiterFactory: LimiterFactory | null = null;
 let cachedEnvRedis: Redis | null = null;
 
+export function createRedisClientFromConfig(url?: string, token?: string): Redis | null {
+  if (!url || !token) {
+    return null;
+  }
+  return new Redis({ url, token });
+}
+
 function getRedisClient(): Redis | null {
   if (customRedisClient !== undefined) {
     return customRedisClient;
   }
-  if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
+  if (env.upstashRedisRestUrl && env.upstashRedisRestToken) {
     if (!cachedEnvRedis) {
-      cachedEnvRedis = new Redis({
-        url: env.UPSTASH_REDIS_REST_URL,
-        token: env.UPSTASH_REDIS_REST_TOKEN,
-      });
+      cachedEnvRedis = createRedisClientFromConfig(
+        env.upstashRedisRestUrl,
+        env.upstashRedisRestToken,
+      );
     }
     return cachedEnvRedis;
   }

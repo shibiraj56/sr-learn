@@ -2,9 +2,12 @@ import type { Redis } from '@upstash/redis';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { env, envSchema } from '../src/config/env.js';
+import { env, envSchema, resolveUpstashRedisConfig } from '../src/config/env.js';
 import { prisma } from '../src/config/prisma.js';
-import { setRateLimiterForTests } from '../src/middleware/rateLimit.js';
+import {
+  createRedisClientFromConfig,
+  setRateLimiterForTests,
+} from '../src/middleware/rateLimit.js';
 import { getAuthCookieOptions } from '../src/modules/auth/auth.controller.js';
 
 describe('SR Learn Phase 3 — Production Security & Serverless Optimisation', () => {
@@ -169,5 +172,78 @@ describe('SR Learn Phase 3 — Production Security & Serverless Optimisation', (
       UPSTASH_REDIS_REST_TOKEN: 'token123',
     });
     expect(validProdVars.success).toBe(true);
+  });
+
+  it('supports standard and Vercel-generated Upstash Redis env vars with standard priority', () => {
+    // 1. Standard names
+    const standardResolved = resolveUpstashRedisConfig({
+      UPSTASH_REDIS_REST_URL: 'https://standard.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: 'standard-token',
+    });
+    expect(standardResolved).toEqual({
+      url: 'https://standard.upstash.io',
+      token: 'standard-token',
+    });
+
+    // 2. Vercel-generated names
+    const vercelResolved = resolveUpstashRedisConfig({
+      UPSTASH_REDIS_REST_KV_REST_API_URL: 'https://vercel-kv.upstash.io',
+      UPSTASH_REDIS_REST_KV_REST_API_TOKEN: 'vercel-kv-token',
+    });
+    expect(vercelResolved).toEqual({
+      url: 'https://vercel-kv.upstash.io',
+      token: 'vercel-kv-token',
+    });
+
+    // 3. Standard names take priority when both are provided
+    const priorityResolved = resolveUpstashRedisConfig({
+      UPSTASH_REDIS_REST_URL: 'https://standard.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: 'standard-token',
+      UPSTASH_REDIS_REST_KV_REST_API_URL: 'https://vercel-kv.upstash.io',
+      UPSTASH_REDIS_REST_KV_REST_API_TOKEN: 'vercel-kv-token',
+    });
+    expect(priorityResolved).toEqual({
+      url: 'https://standard.upstash.io',
+      token: 'standard-token',
+    });
+
+    // 4. Production schema accepts Vercel-generated names
+    const vercelProdValid = envSchema.safeParse({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@pooler.example.com:6543/db?pgbouncer=true',
+      DIRECT_URL: 'postgresql://user:pass@direct.example.com:5432/db?sslmode=require',
+      JWT_SECRET: 'a-very-long-secret-key-at-least-32-chars',
+      CORS_ORIGINS: 'https://learn.srcodelab.space',
+      UPSTASH_REDIS_REST_KV_REST_API_URL: 'https://vercel-kv.upstash.io',
+      UPSTASH_REDIS_REST_KV_REST_API_TOKEN: 'vercel-kv-token',
+    });
+    expect(vercelProdValid.success).toBe(true);
+
+    // 5. Rejects non-HTTPS REST URL in production and missing token
+    const httpInProd = envSchema.safeParse({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@pooler.example.com:6543/db?pgbouncer=true',
+      DIRECT_URL: 'postgresql://user:pass@direct.example.com:5432/db?sslmode=require',
+      JWT_SECRET: 'a-very-long-secret-key-at-least-32-chars',
+      CORS_ORIGINS: 'https://learn.srcodelab.space',
+      UPSTASH_REDIS_REST_KV_REST_API_URL: 'http://insecure.upstash.io',
+      UPSTASH_REDIS_REST_KV_REST_API_TOKEN: 'vercel-kv-token',
+    });
+    expect(httpInProd.success).toBe(false);
+
+    const missingTokenInProd = envSchema.safeParse({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@pooler.example.com:6543/db?pgbouncer=true',
+      DIRECT_URL: 'postgresql://user:pass@direct.example.com:5432/db?sslmode=require',
+      JWT_SECRET: 'a-very-long-secret-key-at-least-32-chars',
+      CORS_ORIGINS: 'https://learn.srcodelab.space',
+      UPSTASH_REDIS_REST_KV_REST_API_URL: 'https://vercel-kv.upstash.io',
+    });
+    expect(missingTokenInProd.success).toBe(false);
+
+    // 6. Redis client initialization with resolved credentials & local fallback (null)
+    const client = createRedisClientFromConfig(vercelResolved.url, vercelResolved.token);
+    expect(client).not.toBeNull();
+    expect(createRedisClientFromConfig(undefined, undefined)).toBeNull();
   });
 });

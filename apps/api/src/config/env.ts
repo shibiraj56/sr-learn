@@ -1,6 +1,16 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const optionalTrimmed = z.preprocess(
+  (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+  z.string().trim().min(1).optional(),
+);
+
+const optionalUrl = z.preprocess(
+  (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+  z.string().trim().url('Must be a valid URL').optional(),
+);
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -22,8 +32,10 @@ export const envSchema = z
     R2_BUCKET_NAME: z.string().optional(),
     R2_ENDPOINT: z.string().optional(),
     R2_REGION: z.string().min(1).default('auto'),
-    UPSTASH_REDIS_REST_URL: z.string().url('UPSTASH_REDIS_REST_URL must be a valid URL').optional(),
-    UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
+    UPSTASH_REDIS_REST_URL: optionalUrl,
+    UPSTASH_REDIS_REST_TOKEN: optionalTrimmed,
+    UPSTASH_REDIS_REST_KV_REST_API_URL: optionalUrl,
+    UPSTASH_REDIS_REST_KV_REST_API_TOKEN: optionalTrimmed,
   })
   .superRefine((data, ctx) => {
     const origins = data.CORS_ORIGINS.split(',')
@@ -77,21 +89,41 @@ export const envSchema = z
       }
     }
 
-    if (Boolean(data.UPSTASH_REDIS_REST_URL) !== Boolean(data.UPSTASH_REDIS_REST_TOKEN)) {
+    const resolvedRedis = resolveUpstashRedisConfig(data);
+
+    if (Boolean(resolvedRedis.url) !== Boolean(resolvedRedis.token)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['UPSTASH_REDIS_REST_URL'],
-        message: 'Both UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together',
+        message:
+          'Both Upstash Redis REST URL and token must be set together (UPSTASH_REDIS_REST_* or UPSTASH_REDIS_REST_KV_REST_API_*)',
       });
     }
 
+    if (resolvedRedis.url) {
+      const protocol = new URL(resolvedRedis.url).protocol;
+      if (data.NODE_ENV === 'production' && protocol !== 'https:') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['UPSTASH_REDIS_REST_URL'],
+          message: 'Upstash Redis REST URL must use https:// in production',
+        });
+      } else if (protocol !== 'https:' && protocol !== 'http:') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['UPSTASH_REDIS_REST_URL'],
+          message: 'Upstash Redis REST URL must be an HTTP(S) REST endpoint',
+        });
+      }
+    }
+
     if (data.NODE_ENV === 'production') {
-      if (!data.UPSTASH_REDIS_REST_URL || !data.UPSTASH_REDIS_REST_TOKEN) {
+      if (!resolvedRedis.url || !resolvedRedis.token) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['UPSTASH_REDIS_REST_URL'],
           message:
-            'UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are required in production',
+            'Upstash Redis REST credentials (UPSTASH_REDIS_REST_URL/TOKEN or UPSTASH_REDIS_REST_KV_REST_API_URL/TOKEN) are required in production',
         });
       }
       if (!data.DIRECT_URL) {
@@ -104,6 +136,18 @@ export const envSchema = z
     }
   });
 
+export function resolveUpstashRedisConfig(data: {
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
+  UPSTASH_REDIS_REST_KV_REST_API_URL?: string;
+  UPSTASH_REDIS_REST_KV_REST_API_TOKEN?: string;
+}): { url?: string; token?: string } {
+  return {
+    url: data.UPSTASH_REDIS_REST_URL || data.UPSTASH_REDIS_REST_KV_REST_API_URL || undefined,
+    token: data.UPSTASH_REDIS_REST_TOKEN || data.UPSTASH_REDIS_REST_KV_REST_API_TOKEN || undefined,
+  };
+}
+
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
@@ -111,10 +155,14 @@ if (!parsed.success) {
   throw new Error('Invalid environment configuration');
 }
 
+const upstashRedis = resolveUpstashRedisConfig(parsed.data);
+
 export const env = {
   ...parsed.data,
   isProduction: parsed.data.NODE_ENV === 'production',
   isTest: parsed.data.NODE_ENV === 'test',
+  upstashRedisRestUrl: upstashRedis.url,
+  upstashRedisRestToken: upstashRedis.token,
   corsOrigins: parsed.data.CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
