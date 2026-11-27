@@ -210,9 +210,17 @@ export async function downloadTaskFileHandler(
 ): Promise<void> {
   try {
     const fileId = parseUuid(req.params.fileId, 'file');
-    const { file, filePath } = await getSubmissionFileForAdmin(fileId);
+    const result = await getSubmissionFileForAdmin(fileId);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.download(filePath, file.fileName);
+    if (result.mode === 'r2') {
+      res.status(200).json({
+        downloadUrl: result.downloadUrl,
+        fileName: result.file.fileName,
+        expiresInSeconds: result.expiresInSeconds,
+      });
+      return;
+    }
+    res.download(result.filePath, result.file.fileName);
   } catch (error) {
     next(error);
   }

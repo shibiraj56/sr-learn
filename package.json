@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "SR Learn — Internal Learning Management System for SR CODE LABS",
+  "packageManager": "pnpm@12.16.1",
   "scripts": {
     "dev": "pnpm --parallel --filter @sr-learn/api --filter @sr-learn/web dev",
     "dev:api": "pnpm --filter @sr-learn/api dev",

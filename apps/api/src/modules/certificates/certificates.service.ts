@@ -9,6 +9,7 @@ import { env } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { generateCertificatePdfBuffer } from '../../services/certificatePdf.service.js';
 import { certificateStorageService } from '../../services/certificateStorage.service.js';
+import { PRESIGNED_DOWNLOAD_EXPIRY_SECONDS } from '../../services/storage.service.js';
 import { AppError } from '../../utils/appError.js';
 import { serializeCertificate } from '../completions/completions.service.js';
 
@@ -630,10 +631,29 @@ export async function getCertificatePdfDownload(
   if (requesterRole === 'STUDENT' && cert.studentId !== requesterId) {
     throw new AppError(403, 'You do not have permission to download this certificate');
   }
+  if (cert.status === 'REVOKED') {
+    throw new AppError(403, 'Revoked certificates cannot be downloaded', 'CERTIFICATE_REVOKED');
+  }
+
+  const fileName = `${cert.certificateNumber}.pdf`;
+  if (certificateStorageService.providerName === 'r2') {
+    const downloadUrl = await certificateStorageService.createPresignedDownloadUrl(
+      cert.pdfStorageKey,
+      fileName,
+      PRESIGNED_DOWNLOAD_EXPIRY_SECONDS,
+    );
+    return {
+      mode: 'r2' as const,
+      fileName,
+      downloadUrl,
+      expiresInSeconds: PRESIGNED_DOWNLOAD_EXPIRY_SECONDS,
+    };
+  }
 
   const buffer = await certificateStorageService.readPdf(cert.pdfStorageKey);
   return {
-    fileName: `${cert.certificateNumber}.pdf`,
+    mode: 'local' as const,
+    fileName,
     buffer,
   };
 }

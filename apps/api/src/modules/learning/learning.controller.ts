@@ -20,6 +20,8 @@ import {
   submitProjectMilestone,
 } from './projectLearning.service.js';
 import {
+  authorizeStudentAssignmentUploads,
+  completeStudentAssignmentUploads,
   getStudentAssignmentDetail,
   getStudentSubmissionById,
   getSubmissionFileForStudent,
@@ -360,6 +362,85 @@ export async function getStudentAssignmentDetailHandler(
   }
 }
 
+const authorizeUploadSchema = z.object({
+  files: z
+    .array(
+      z.object({
+        fileName: z.string().trim().min(1, 'File name is required').max(255),
+        fileType: z.string().trim().max(100).default('application/octet-stream'),
+        fileSize: z.coerce.number().int().positive('File size must be greater than 0'),
+      }),
+    )
+    .min(1, 'At least one file is required')
+    .max(5, 'Maximum 5 files allowed per submission'),
+});
+
+const completeUploadSchema = createSubmissionSchema.extend({
+  uploadToken: z.string().min(1, 'Upload token is required'),
+});
+
+export async function authorizeAssignmentUploadsHandler(
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'Authentication required', 'UNAUTHORIZED');
+    }
+    const parsedId = uuidSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      throw new AppError(400, 'Invalid assignment ID', 'INVALID_ID');
+    }
+
+    const parsedBody = authorizeUploadSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      const msg = parsedBody.error.issues[0]?.message ?? 'Invalid upload authorization request';
+      throw new AppError(400, msg, 'VALIDATION_ERROR');
+    }
+
+    const authorization = await authorizeStudentAssignmentUploads(
+      req.user.id,
+      parsedId.data,
+      parsedBody.data.files,
+    );
+    res.status(200).json(authorization);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function completeAssignmentUploadsHandler(
+  req: Request<{ id: string }>,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError(401, 'Authentication required', 'UNAUTHORIZED');
+    }
+    const parsedId = uuidSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      throw new AppError(400, 'Invalid assignment ID', 'INVALID_ID');
+    }
+
+    const parsedBody = completeUploadSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      const msg = parsedBody.error.issues[0]?.message ?? 'Invalid upload completion payload';
+      throw new AppError(400, msg, 'VALIDATION_ERROR');
+    }
+
+    const submission = await completeStudentAssignmentUploads(
+      req.user.id,
+      parsedId.data,
+      parsedBody.data,
+    );
+    res.status(201).json({ submission });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function submitStudentAssignmentHandler(
   req: Request<{ id: string }>,
   res: Response,
@@ -446,9 +527,17 @@ export async function downloadStudentFileHandler(
     if (!parsedId.success) {
       throw new AppError(400, 'Invalid file ID', 'INVALID_ID');
     }
-    const { file, filePath } = await getSubmissionFileForStudent(req.user.id, parsedId.data);
+    const result = await getSubmissionFileForStudent(req.user.id, parsedId.data);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.download(filePath, file.fileName);
+    if (result.mode === 'r2') {
+      res.status(200).json({
+        downloadUrl: result.downloadUrl,
+        fileName: result.file.fileName,
+        expiresInSeconds: result.expiresInSeconds,
+      });
+      return;
+    }
+    res.download(result.filePath, result.file.fileName);
   } catch (error) {
     next(error);
   }
@@ -620,15 +709,19 @@ export async function downloadStudentCertificateHandler(
     if (!parsedId.success) {
       throw new AppError(400, 'Invalid certificate ID', 'INVALID_ID');
     }
-    const { fileName, buffer } = await getCertificatePdfDownload(
-      parsedId.data,
-      req.user.id,
-      'STUDENT',
-    );
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    const result = await getCertificatePdfDownload(parsedId.data, req.user.id, 'STUDENT');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.status(200).send(buffer);
+    if (result.mode === 'r2') {
+      res.status(200).json({
+        downloadUrl: result.downloadUrl,
+        fileName: result.fileName,
+        expiresInSeconds: result.expiresInSeconds,
+      });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+    res.status(200).send(result.buffer);
   } catch (error) {
     next(error);
   }

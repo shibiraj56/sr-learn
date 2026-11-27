@@ -5,9 +5,12 @@ import {
   syncLessonProgressSchema,
 } from '@sr-learn/shared';
 import { authenticate, requireRole } from '../../middleware/auth.js';
+import { sensitiveActionLimiter } from '../../middleware/rateLimit.js';
 import { validateBody } from '../../middleware/validate.js';
 import { submissionUploadMiddleware } from '../../services/storage.service.js';
 import {
+  authorizeAssignmentUploadsHandler,
+  completeAssignmentUploadsHandler,
   completeLessonHandler,
   downloadStudentCertificateHandler,
   downloadStudentFileHandler,
@@ -69,6 +72,12 @@ router.get('/attempts/:attemptId/result', getStudentAttemptResultHandler);
 
 router.get('/assignments', listStudentAssignmentsHandler);
 router.get('/assignments/:id', getStudentAssignmentDetailHandler);
+router.post(
+  '/assignments/:id/uploads/authorize',
+  sensitiveActionLimiter,
+  authorizeAssignmentUploadsHandler,
+);
+router.post('/assignments/:id/uploads/complete', completeAssignmentUploadsHandler);
 router.post(
   '/assignments/:id/submissions',
   submissionUploadMiddleware,

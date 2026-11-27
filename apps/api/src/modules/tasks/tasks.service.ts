@@ -7,7 +7,7 @@ import type {
   UpdateAssignmentTaskInput,
 } from '@sr-learn/shared';
 import { prisma } from '../../config/prisma.js';
-import { storageService } from '../../services/storage.service.js';
+import { PRESIGNED_DOWNLOAD_EXPIRY_SECONDS, storageService } from '../../services/storage.service.js';
 import { AppError } from '../../utils/appError.js';
 import { serializeAdminAssignment, serializeSubmission } from './tasks.serializers.js';
 
@@ -420,7 +420,24 @@ export async function getSubmissionFileForAdmin(fileId: string) {
   if (!file) {
     throw new AppError(404, 'File not found', 'FILE_NOT_FOUND');
   }
+
+  if (storageService.providerName === 'r2') {
+    const downloadUrl = await storageService.createPresignedDownloadUrl({
+      objectKey: file.storageKey,
+      fileName: file.fileName,
+      contentType: file.fileType,
+      expiresInSeconds: PRESIGNED_DOWNLOAD_EXPIRY_SECONDS,
+    });
+    return {
+      mode: 'r2' as const,
+      file,
+      downloadUrl,
+      expiresInSeconds: PRESIGNED_DOWNLOAD_EXPIRY_SECONDS,
+    };
+  }
+
   return {
+    mode: 'local' as const,
     file,
     filePath: storageService.resolveFilePath(file.storageKey),
   };

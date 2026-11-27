@@ -1,13 +1,12 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import {
   createCertificateTemplateSchema,
   reissueCertificateSchema,
   revokeCertificateSchema,
   updateCertificateTemplateSchema,
 } from '@sr-learn/shared';
-import { env } from '../../config/env.js';
 import { authenticate, requireRole } from '../../middleware/auth.js';
+import { publicVerifyLimiter, sensitiveActionLimiter } from '../../middleware/rateLimit.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
   createTemplateHandler,
@@ -43,26 +42,17 @@ certificatesRouter.get('/', listCertificatesHandler);
 certificatesRouter.get('/:id', getCertificateHandler);
 certificatesRouter.post(
   '/:id/revoke',
+  sensitiveActionLimiter,
   validateBody(revokeCertificateSchema),
   revokeCertificateHandler,
 );
 certificatesRouter.post(
   '/:id/reissue',
+  sensitiveActionLimiter,
   validateBody(reissueCertificateSchema),
   reissueCertificateHandler,
 );
 certificatesRouter.get('/:id/download', downloadAdminCertificateHandler);
-
-const publicVerifyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: env.isTest ? 500 : 60,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: {
-    message: 'Too many verification requests. Please try again later.',
-    code: 'RATE_LIMIT_EXCEEDED',
-  },
-});
 
 const publicCertificatesRouter = Router();
 publicCertificatesRouter.get(

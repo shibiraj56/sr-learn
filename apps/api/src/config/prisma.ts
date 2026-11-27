@@ -11,6 +11,6 @@ export const prisma =
     log: env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
   });
 
-if (!env.isProduction) {
-  globalForPrisma.prisma = prisma;
-}
+// Cache on globalThis in both development (HMR) and production (warm serverless invocations)
+// to avoid creating multiple PrismaClient instances and exhausting database connections.
+globalForPrisma.prisma = prisma;

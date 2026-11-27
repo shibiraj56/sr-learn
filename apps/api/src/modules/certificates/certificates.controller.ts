@@ -131,15 +131,19 @@ export async function downloadAdminCertificateHandler(
 ) {
   try {
     const id = parseUuid(req.params.id, 'certificate ID');
-    const { fileName, buffer } = await certificatesService.getCertificatePdfDownload(
-      id,
-      req.user!.id,
-      'ADMIN',
-    );
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    const result = await certificatesService.getCertificatePdfDownload(id, req.user!.id, 'ADMIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.status(200).send(buffer);
+    if (result.mode === 'r2') {
+      res.status(200).json({
+        downloadUrl: result.downloadUrl,
+        fileName: result.fileName,
+        expiresInSeconds: result.expiresInSeconds,
+      });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+    res.status(200).send(result.buffer);
   } catch (err) {
     next(err);
   }

@@ -6,12 +6,14 @@ import { getCurrentUser, loginUser } from './auth.service.js';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
-function getAuthCookieOptions(): CookieOptions {
+export function getAuthCookieOptions(): CookieOptions {
+  const useSecure = env.isProduction || env.COOKIE_SAME_SITE === 'none';
   return {
     httpOnly: true,
-    secure: env.isProduction,
-    sameSite: 'lax',
+    secure: useSecure,
+    sameSite: env.COOKIE_SAME_SITE,
     path: '/',
+    ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
   };
 }
 

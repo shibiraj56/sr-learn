@@ -4,7 +4,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
+import { csrfOriginProtection } from './middleware/csrf.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { AppError } from './utils/appError.js';
 import { analyticsRouter } from './modules/analytics/analytics.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { assignmentsRouter } from './modules/assignments/assignments.routes.js';
@@ -28,7 +30,7 @@ import { tracksRouter } from './modules/tracks/tracks.routes.js';
 export function createApp() {
   const app = express();
 
-  if (env.isProduction) {
+  if (env.isProduction || process.env.VERCEL === '1') {
     app.set('trust proxy', 1);
   }
 
@@ -57,14 +59,44 @@ export function createApp() {
           callback(null, true);
           return;
         }
-        callback(new Error('Origin not allowed by CORS'));
+        callback(new AppError(403, 'Origin not allowed by CORS', 'CORS_ORIGIN_DENIED'));
       },
       credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
 
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
+  app.use(csrfOriginProtection);
+
+  // Prevent CDN/proxy or browser caching of authenticated and sensitive API responses.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
+
+  if (!env.isTest) {
+    app.use((req, res, next) => {
+      const startedAt = Date.now();
+      res.on('finish', () => {
+        console.log(
+          JSON.stringify({
+            level: 'info',
+            event: 'HTTP_REQUEST',
+            method: req.method,
+            path: req.path,
+            statusCode: res.statusCode,
+            durationMs: Date.now() - startedAt,
+            timestamp: new Date().toISOString(),
+          }),
+        );
+      });
+      next();
+    });
+  }
 
   app.get('/api/health', async (_req, res) => {
     try {
